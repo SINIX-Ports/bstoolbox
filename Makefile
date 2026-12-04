@@ -26,7 +26,13 @@ detect:
 			CFLAGS="-mips3 -n32 -O2 -DOS_IRIX" \
 			LDFLAGS=""; \
 	else \
-		echo "Unsupported OS: $$OS"; exit 1; \
+		case "$$OS" in \
+		*-[NPY]) echo "*** Compiling for Reliant UNIX / SINIX (MIPS)"; \
+			$(MAKE) bstoolbox CC="$(CC)" OS_OBJ="reliant.o" CFLAGS="-DOS_RELIANT $(CFLAGS)" ;; \
+		*-[LMZ]) echo "*** Compiling for SINIX (Intel)"; \
+			$(MAKE) bstoolbox CC="$(CC)" OS_OBJ="sinixz.o" CFLAGS="-DOS_SINIXZ $(CFLAGS)" ;; \
+		*) echo "Unsupported OS: $$OS"; exit 1 ;; \
+		esac; \
 	fi
 
 all: bstoolbox bswifi
@@ -50,6 +56,12 @@ irix.o: irix.c os.h
 
 linux.o: linux.c os.h
 	$(CC) $(CFLAGS) -c linux.c
+
+reliant.o: reliant.c os.h
+	$(CC) $(CFLAGS) -c reliant.c
+
+sinixz.o: sinixz.c os.h
+	$(CC) $(CFLAGS) -c sinixz.c
 
 # Install target
 install: detect

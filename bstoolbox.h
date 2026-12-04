@@ -12,6 +12,14 @@
 
 #include "os.h"
 
+#if defined(OS_RELIANT) || defined(OS_SINIXZ)
+typedef unsigned long filesize_t;       /* the SINIX cc has no long long */
+#define FSFMT "%lu"
+#else
+typedef unsigned long long filesize_t;
+#define FSFMT "%llu"
+#endif
+
 #define SCSI_INQUIRY                    0x12
 #define BLUESCSI_TOOLBOX_MODE_FILES     0xD0
 #define BLUESCSI_TOOLBOX_GET_FILE       0xD1
@@ -46,7 +54,11 @@
 #define GET_BUF_SIZE           (GET_BLOCK_SIZE * GET_BLOCKS_PER_XFER)
 
 #define SEND_BLOCK_SIZE        512
+#if defined(OS_RELIANT) || defined(OS_SINIXZ)
+#define SEND_BLOCKS_PER_XFER   64    /* 32 KB per SEND command, as for receiving */
+#else
 #define SEND_BLOCKS_PER_XFER   127   /* Request 127 x 512B = 65,024B (~63.5KB) per SEND command */
+#endif
 #define SEND_BUF_SIZE          (SEND_BLOCK_SIZE * SEND_BLOCKS_PER_XFER)
 
 typedef enum
