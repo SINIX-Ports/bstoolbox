@@ -7,7 +7,11 @@ int device_list[8];
 int verbose = 0;
 ToolboxFileEntry files[MAX_FILES];
 int files_count = 0;
-static int toolbox_caps = 0;	/* capability flags of the firmware, 0 = old firmware */
+static int toolbox_caps = 0;	/* capability flags, 0 = firmware before v2026.02 */
+static int fixed_list = 0;	/* firmware before v2024.05: file lists are always 4096 bytes,
+				   list_devices answers without data */
+#define FIXED_LIST_SIZE 4096
+static int inquiry_type;	/* peripheral device type of the opened device */
 
 static int bluescsi_listfiles(int dev, int print);
 static int bluescsi_getfile(int dev, int idx, char *outdir);
@@ -184,13 +188,27 @@ static char *bluescsi_metadata_get_working_dir(int dev)
         return wdir;
 }
 
+static int need_cap(int flag, const char *what)
+{
+	if (toolbox_caps & flag)
+		return 0;
+	fprintf(stderr, "Error: %s needs newer BlueSCSI firmware (v2026.02 or later)\n", what);
+	return -1;
+}
+
 static void bluescsi_print_wdir (int dev)
 {
+	if (need_cap(0x04, "the working directory") != 0)
+		return;
+
 	fprintf (stdout, "BlueSCSI working directory: %s\n", bluescsi_metadata_get_working_dir(dev));
 }
 
 static int bluescsi_set_wdir (int dev, char *outdir)
 {
+	if (need_cap(0x04, "the working directory") != 0)
+		return -1;
+
 	return bluescsi_metadata_set_working_dir (dev, outdir);
 }
 
@@ -200,6 +218,9 @@ static int bluescsi_set_wdir (int dev, char *outdir)
 static int bluescsi_remove_file(int dev, int file_num)
 {
 	unsigned char cmd[10];
+
+	if (need_cap(0x04, "removing files") != 0)
+		return -1;
 
 	if (verbose)
 		fprintf(stdout, "Removing file number: %d\n", file_num);
@@ -238,6 +259,9 @@ static int bluescsi_get_log(int dev, const char *outdir)
 	int ret = 0;
 	FILE *fd;
 	int ch;
+
+	if (need_cap(0x04, "reading the log") != 0)
+		return -1;
 
 	/* 1. Get and store original working directory */
 	orig_wdir = bluescsi_metadata_get_working_dir(dev);
@@ -359,6 +383,30 @@ static int bluescsi_sendfile(int dev, char *path)
 
 	memset(filename, 0, NAME_BUF_SIZE);
 	strncpy(filename, base_name, NAME_BUF_SIZE - 1);
+
+	/* Older firmware (no capability flags) writes to the root directory of
+	 * the SD card, next to the disk images, if /shared does not exist, and
+	 * does not truncate an existing file. Both cannot be undone, so insist
+	 * on a visible, not empty directory and on a new name. */
+	if (toolbox_caps == 0)
+	{
+		int i;
+
+		if (bluescsi_listfiles(dev, PRINT_OFF) != 0)
+			return 1;
+		if (files_count == 0)
+		{
+			fprintf(stderr, "Error: no files in /shared. With this firmware it must exist and hold at\n"
+			                "least one file before anything is sent. Create it on the SD card.\n");
+			return 1;
+		}
+		for (i = 0; i < files_count; i++)
+			if (strcasecmp(files[i].name, base_name) == 0)
+			{
+				fprintf(stderr, "Error: %s exists, this firmware cannot replace files properly\n", base_name);
+				return 1;
+			}
+	}
 
 	/* Open file */
 	fd = fopen(path, "rb");
@@ -574,7 +622,7 @@ static int bluescsi_listcds(int dev)
 	fprintf (stdout, "Found %i CDs\n", num_cds);
 	if (num_cds == 0)
 		return 0;
-	buf_size = sizeof(ToolboxFileEntry) * num_cds;
+	buf_size = fixed_list ? FIXED_LIST_SIZE : sizeof(ToolboxFileEntry) * num_cds;
 	
 	buf = (char *)malloc(buf_size);
 	if (buf == NULL)
@@ -591,7 +639,7 @@ static int bluescsi_listcds(int dev)
 		return -1;
 	}
 	j = 0;
-	for (i = 0; i < buf_size; i++)
+	for (i = 0; i < (int)sizeof(ToolboxFileEntry) * num_cds; i++)
 	{
 		if (j == 0)
 			fprintf (stdout, "#%i ", (buf[i]));
@@ -635,7 +683,7 @@ static int bluescsi_listfiles(int dev, int print)
 			fprintf (stdout, "No files\n");
 		return 0;
 	}
-	buf_size = sizeof(ToolboxFileEntry) * num_files;
+	buf_size = fixed_list ? FIXED_LIST_SIZE : sizeof(ToolboxFileEntry) * num_files;
 	
 	buf = (char *)malloc(buf_size);
 	if (buf == NULL)
@@ -699,6 +747,12 @@ static int bluescsi_getfile(int dev, int idx, char *outdir)
 	if (idx < 0 || idx >= files_count)
 	{
 		fprintf(stderr, "Error: invalid file index %d\n", idx);
+		return -1;
+	}
+
+	if (files[idx].type == 0x00)
+	{
+		fprintf(stderr, "Error: %s is a directory\n", files[idx].name);
 		return -1;
 	}
 
@@ -947,7 +1001,11 @@ static int bluescsi_inquiry(int dev, int print)
 	additional_len = buf[4];
 	total_len = additional_len + 5;
 
-	if (total_len <= sizeof(buf)) {
+	fixed_list = total_len <= 36;	/* no toolbox version byte in the INQUIRY data */
+	if (fixed_list) {
+		if (verbose)
+			fprintf(stdout, "Firmware before v2024.05: no Toolbox API version\n");
+	} else if (total_len <= (int)sizeof(buf)) {
 		toolbox_api_version = buf[total_len - 1];
 		if (verbose)
 			fprintf(stdout, "Toolbox API version: %u\n", toolbox_api_version);
@@ -961,7 +1019,9 @@ static int bluescsi_inquiry(int dev, int print)
 	}
 
 	/* Use Metadata subcommand 0x00 to list devices */
-	if (bluescsi_metadata_list_devices(dev, dev_map) == 0) {
+	if (fixed_list)
+		memset(device_list, 0, sizeof(device_list));
+	else if (bluescsi_metadata_list_devices(dev, dev_map) == 0) {
 		if (verbose)
 			fprintf (stdout, "Device flags (Metadata 0xD9:00): ");
 		for (i = 0; i < 8; i++)
@@ -993,17 +1053,21 @@ static int bluescsi_inquiry(int dev, int print)
 	}
 
 	/* Fetch Capabilities via Metadata 0xD9:01 */
-	bluescsi_metadata_get_capabilities(dev, &api_ver, &caps);
+	caps = 0;
+	if (!fixed_list)
+		bluescsi_metadata_get_capabilities(dev, &api_ver, &caps);
 	toolbox_caps = caps;
+	inquiry_type = buf[0] & 0x1f;
 
 	return 0;
 }
 
-static void do_drive(char *path, int mode, int verbose, int cd_img, int file, char *outdir)
+static int do_drive(char *path, int mode, int verbose, int cd_img, int file, char *outdir)
 {
 	int dev;
 	int dev_scsi_id;
 	int readonly = 0;
+	int rc = 0;
 	
 	if (mode == MODE_CD || cd_img != NOT_ACTIVE)
 		readonly = 1;
@@ -1034,6 +1098,8 @@ static void do_drive(char *path, int mode, int verbose, int cd_img, int file, ch
 		scsi_close(dev);
 		exit(1);
 	}
+	if (fixed_list && dev_scsi_id <= 7 && inquiry_type == 0x05)
+		device_list[dev_scsi_id] = TYPE_CD;
 	if (dev_scsi_id > 7 && (mode == MODE_CD || cd_img != NOT_ACTIVE))
 	{
 		fprintf (stderr, "The device list covers SCSI ID 0 to 7 only\n");
@@ -1050,35 +1116,39 @@ static void do_drive(char *path, int mode, int verbose, int cd_img, int file, ch
 			exit(1);
 		}
 		else
-			bluescsi_listcds(dev);
+			rc = bluescsi_listcds(dev) < 0;
 	}
 	else if (mode == MODE_INQUIRY)
-		bluescsi_inquiry(dev, PRINT_ON);
+		rc = bluescsi_inquiry(dev, PRINT_ON);
 	else if (mode == MODE_DEBUG)
-		bluescsi_setdebug(dev, file);
+		rc = bluescsi_setdebug(dev, file);
 	else if (mode == MODE_SHARED)
-		bluescsi_listfiles(dev, PRINT_ON);
+		rc = bluescsi_listfiles(dev, PRINT_ON);
 	else if (mode == MODE_PUT)
-		bluescsi_sendfile (dev, outdir);
+		rc = bluescsi_sendfile (dev, outdir);
 	else if (mode == MODE_GET_WDIR)
 		bluescsi_print_wdir(dev);
 	else if (mode == MODE_SET_WDIR)
-		bluescsi_set_wdir(dev, outdir);
+		rc = bluescsi_set_wdir(dev, outdir);
 	else if (mode == MODE_REMOVE_FILE)
-		bluescsi_remove_file(dev, file);
+		rc = bluescsi_remove_file(dev, file);
 	else if (mode == MODE_GET_LOG)
-		bluescsi_get_log(dev, outdir);
+		rc = bluescsi_get_log(dev, outdir);
 	else if (file != NOT_ACTIVE)
-		bluescsi_getfile (dev, file, outdir);
+		rc = bluescsi_getfile (dev, file, outdir);
 	else if (cd_img != NOT_ACTIVE)
 	{
 		if (device_list[dev_scsi_id] != TYPE_CD)
+		{
 			fprintf (stderr, "Device doesn't seem to be a CD drive? Detected type %i on SCSI ID %i\n", device_list[dev_scsi_id], dev_scsi_id);
+			rc = 1;
+		}
 		else
-			bluescsi_setnextcd(dev, cd_img);
+			rc = bluescsi_setnextcd(dev, cd_img);
 	}
 	
 	scsi_close(dev);
+	return rc != 0;
 }
 
 static void usage(void)
@@ -1118,6 +1188,7 @@ int main(int argc, char *argv[])
 	int c, cdimg = NOT_ACTIVE, mode = 0, file = NOT_ACTIVE;
 	char outdir[1024];
 	char *device_path;
+	int rc;
 
 	memset(outdir, 0, sizeof(outdir));
 
@@ -1190,10 +1261,10 @@ int main(int argc, char *argv[])
 	if (cdimg != -1)
 		mediad_stop ();
 
-	do_drive(device_path, mode, verbose, cdimg, file, outdir);
+	rc = do_drive(device_path, mode, verbose, cdimg, file, outdir);
 	
 	if (cdimg != -1)
 		mediad_start ();
 	
-	return 0;
+	return rc;
 }

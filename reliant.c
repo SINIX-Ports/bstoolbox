@@ -30,6 +30,11 @@ extern int verbose;
 
 #define TIMEOUT_S	30
 
+/* ioctl() succeeds even if the device refused the command. scs_status then
+ * holds the SCSI status in bits 8-15 and the sense key in bits 24-31. */
+#define SCSI_STATUS(s)	(((s) >> 8) & 0xff)
+#define SENSE_KEY(s)	(((s) >> 24) & 0xff)
+
 int scsi_open(char *path, int readonly)
 {
 	return open(path, readonly ? O_RDONLY : O_RDWR);
@@ -56,6 +61,11 @@ static int one_command(int dev, unsigned char *cmd, int cmd_len,
 	c.scs_timeout = TIMEOUT_S;
 	r = ioctl(dev, IOSSCSICMD, &c);
 	*status = c.scs_status;
+	if (r >= 0 && SCSI_STATUS(c.scs_status) != 0 &&
+	    !(SCSI_STATUS(c.scs_status) == 0x02 && SENSE_KEY(c.scs_status) == 1)) {
+		errno = EIO;            /* anything but "recovered error" */
+		return -1;
+	}
 	return r;
 }
 
@@ -63,7 +73,6 @@ static int scsi_xfer(int dev, unsigned char *cmd, int cmd_len,
                      unsigned char *buf, int buf_len, int dir)
 {
 	int i, err, status;
-	unsigned char rs[6], sense[18];
 
 	if (cmd_len < 6 || cmd_len > 12) {
 		errno = EINVAL;
@@ -76,20 +85,16 @@ static int scsi_xfer(int dev, unsigned char *cmd, int cmd_len,
 		printf("\n");
 		fflush(stdout);
 	}
-	if (one_command(dev, cmd, cmd_len, buf, buf_len, dir, &status) >= 0)
+	if (one_command(dev, cmd, cmd_len, buf, buf_len, dir, &status) >= 0) {
+		if (verbose && status != 0)
+			printf("scs_status 0x%08x\n", status);
 		return 0;
+	}
 
 	err = errno;
-	if (verbose) {
-		fprintf(stderr, "IOSSCSICMD: %s, status 0x%08x\n", strerror(err), status);
-		memset(rs, 0, sizeof(rs));
-		memset(sense, 0, sizeof(sense));
-		rs[0] = 0x03;           /* REQUEST SENSE */
-		rs[4] = sizeof(sense);
-		if (one_command(dev, rs, sizeof(rs), sense, sizeof(sense), FROM_DEVICE, &status) >= 0)
-			fprintf(stderr, "sense key 0x%02x, ASC 0x%02x, ASCQ 0x%02x\n",
-			        sense[2] & 0x0f, sense[12], sense[13]);
-	}
+	if (verbose)
+		fprintf(stderr, "refused: %s, SCSI status 0x%02x, sense key 0x%x (scs_status 0x%08x)\n",
+		        strerror(err), SCSI_STATUS(status), SENSE_KEY(status), status);
 	errno = err;
 	return -1;
 }
