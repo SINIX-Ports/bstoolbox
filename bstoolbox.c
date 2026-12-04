@@ -8,8 +8,10 @@ int verbose = 0;
 ToolboxFileEntry files[MAX_FILES];
 int files_count = 0;
 static int toolbox_caps = 0;	/* capability flags, 0 = firmware before v2026.02 */
-static int fixed_list = 0;	/* firmware before v2024.05: file lists are always 4096 bytes,
-				   list_devices answers without data */
+static int fixed_list = 0;	/* firmware before v2024.10, see bluescsi_inquiry(). Up to
+				   v2024.04 file lists are always 4096 bytes and list_devices
+				   answers without data; later lists are shorter, then the
+				   rest of the 4096 bytes just does not come */
 #define FIXED_LIST_SIZE 4096
 static int inquiry_type;	/* peripheral device type of the opened device */
 
@@ -1001,10 +1003,10 @@ static int bluescsi_inquiry(int dev, int print)
 	additional_len = buf[4];
 	total_len = additional_len + 5;
 
-	fixed_list = total_len <= 36;	/* no toolbox version byte in the INQUIRY data */
+	fixed_list = total_len <= 36;	/* toolbox version byte not counted in the length */
 	if (fixed_list) {
 		if (verbose)
-			fprintf(stdout, "Firmware before v2024.05: no Toolbox API version\n");
+			fprintf(stdout, "Firmware before v2024.10: no Toolbox API version\n");
 	} else if (total_len <= (int)sizeof(buf)) {
 		toolbox_api_version = buf[total_len - 1];
 		if (verbose)
