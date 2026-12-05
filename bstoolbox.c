@@ -114,6 +114,7 @@ static int bluescsi_metadata_get_capabilities(int dev, unsigned char *api_ver, u
 static int bluescsi_metadata_set_working_dir(int dev, const char *path)
 {
 	unsigned char cmd[10];
+	unsigned char pathbuf[65];
 	size_t path_len;
 	int ret;
 
@@ -138,7 +139,11 @@ static int bluescsi_metadata_set_working_dir(int dev, const char *path)
 	cmd[8] = (unsigned char)path_len; /* Path length in bytes (DATA_OUT) */
 
 
-	ret = scsi_send_commandw(dev, cmd, sizeof(cmd), (unsigned char *)path, (int)path_len);
+	/* Copy the path: SINIX-Z's sadm refuses a DATA_OUT buffer in read-only
+	 * memory (string literal) with EPERM, seen with "-L" */
+	memset(pathbuf, 0, sizeof(pathbuf));
+	memcpy(pathbuf, path, path_len);
+	ret = scsi_send_commandw(dev, cmd, sizeof(cmd), pathbuf, (int)path_len);
 	if (ret != 0)
 	{
 		fprintf(stderr, "Error: set_working_dir failed - %s\n", strerror(errno));
