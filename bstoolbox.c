@@ -17,6 +17,8 @@ static int inquiry_type;	/* peripheral device type of the opened device */
 
 static int bluescsi_listfiles(int dev, int print);
 static int bluescsi_getfile(int dev, int idx, char *outdir);
+static int bluescsi_getdebug(int dev);
+static int bluescsi_setdebug(int dev, int value);
 
 static filesize_t size_to_long(const unsigned char size[5])
 {
@@ -264,6 +266,7 @@ static int bluescsi_get_log(int dev, const char *outdir)
 	int log_idx = -1;
 	int i;
 	int ret = 0;
+	int orig_debug;
 	FILE *fd;
 	int ch;
 
@@ -278,10 +281,22 @@ static int bluescsi_get_log(int dev, const char *outdir)
 		return -1;
 	}
 
+	/* With debug logging on, every command of the transfer below is
+	 * appended to log.txt while it is read. Switch it off meanwhile. */
+	orig_debug = bluescsi_getdebug(dev);
+	if (orig_debug > 0 && bluescsi_setdebug(dev, 0) != 0)
+	{
+		fprintf(stderr, "Error: get_log couldn't switch debug logging off\n");
+		free(orig_wdir);
+		return -1;
+	}
+
 	/* 2. Change working directory to root ("/") */
 	if (bluescsi_metadata_set_working_dir(dev, "/") != 0)
 	{
 		fprintf(stderr, "Error: get_log couldn't change working directory to root\n");
+		if (orig_debug > 0)
+			bluescsi_setdebug(dev, orig_debug);
 		free(orig_wdir);
 		return -1;
 	}
@@ -347,6 +362,11 @@ restore_wdir:
 	if (bluescsi_metadata_set_working_dir(dev, orig_wdir) != 0)
 	{
 		fprintf(stderr, "Warning: failed to restore working directory to %s\n", orig_wdir);
+		ret = -1;
+	}
+	if (orig_debug > 0 && bluescsi_setdebug(dev, orig_debug) != 0)
+	{
+		fprintf(stderr, "Warning: failed to switch debug logging back on\n");
 		ret = -1;
 	}
 
@@ -835,12 +855,14 @@ static int bluescsi_getfile(int dev, int idx, char *outdir)
 		cmd[6] = (unsigned char)(blocks_to_req & 0xFF);
 
 		memset(buf, 0, GET_BUF_SIZE);
-#if defined(OS_RELIANT) || defined(OS_SINIXZ)
-		/* The firmware ends the file with a short transfer. Ask for exactly
-		 * that, not every host adapter driver takes a short read well. */
-		bytes_to_read = bytes_to_write;
-#endif
-		ret = scsi_send_command(dev, (unsigned char *)cmd, sizeof(cmd), (unsigned char *)buf, (int)bytes_to_read);
+		/* The host buffer always covers the whole request. The firmware
+		 * sends what the file holds NOW: for a file that grew since the
+		 * listing (log.txt with Debug=1 grows with every command) that is
+		 * more than the listed rest. A buffer cut to the listed rest then
+		 * overflows; on the RM200 (53C810) the driver reset the bus in the
+		 * middle of the data phase and the BlueSCSI never recovered.
+		 * Only the listed bytes are written to the output file. */
+		ret =scsi_send_command(dev, (unsigned char *)cmd, sizeof(cmd), (unsigned char *)buf, (int)bytes_to_read);
 		if (ret != 0)
 		{
 			fprintf(stderr, "Error: getfile failed during transfer at block " FSFMT " - %s\n", blk_offset, strerror(errno));
