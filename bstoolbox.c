@@ -858,6 +858,11 @@ static int bluescsi_getfile(int dev, int idx, char *outdir)
 		cmd[4] = (unsigned char)((blk_offset >>  8) & 0xFF);
 		cmd[5] = (unsigned char)((blk_offset      ) & 0xFF);
 		cmd[6] = (unsigned char)(blocks_to_req & 0xFF);
+		/* Allocation length in bytes = size of the host buffer below
+		 * (proposed extension, CDB bytes 7-8 as in READ(10)). Firmware
+		 * that knows it never sends more; older firmware ignores it. */
+		cmd[7] = (unsigned char)((bytes_to_read >> 8) & 0xFF);
+		cmd[8] = (unsigned char)((bytes_to_read     ) & 0xFF);
 
 		memset(buf, 0, GET_BUF_SIZE);
 		/* The host buffer always covers the whole request. The firmware
