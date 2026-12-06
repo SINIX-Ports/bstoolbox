@@ -1114,7 +1114,9 @@ static int do_drive(char *path, int mode, int verbose, int cd_img, int file, cha
 		}
 	}
 
-	if (bluescsi_inquiry (dev, PRINT_OFF) != 0)
+	/* -i prints the result of this first inquiry. A second call would send
+	 * all commands twice and, with -v, print everything twice. */
+	if (bluescsi_inquiry (dev, mode == MODE_INQUIRY ? PRINT_ON : PRINT_OFF) != 0)
 	{
 		fprintf (stderr, "Didn't find a BlueSCSI device at %s\n", path);
 		scsi_close (dev);
@@ -1148,7 +1150,7 @@ static int do_drive(char *path, int mode, int verbose, int cd_img, int file, cha
 			rc = bluescsi_listcds(dev) < 0;
 	}
 	else if (mode == MODE_INQUIRY)
-		rc = bluescsi_inquiry(dev, PRINT_ON);
+		rc = 0;		/* already printed above */
 	else if (mode == MODE_DEBUG)
 		rc = bluescsi_setdebug(dev, file);
 	else if (mode == MODE_SHARED)
