@@ -735,8 +735,13 @@ static int bluescsi_listfiles(int dev, int print)
 
 	if (verbose || print)
 	{	
-		for (i = 0; i < num_files; i++)
-			fprintf (stdout, "#%i %s " FSFMT " bytes\n", files[i].index, files[i].name, size_to_long(files[i].size));
+		for (i = 0; i < num_files; i++) {
+			/* type 0x00 = directory; its size is only the cluster size */
+			if (files[i].type == 0x00)
+				fprintf (stdout, "#%i %s/ (directory)\n", files[i].index, files[i].name);
+			else
+				fprintf (stdout, "#%i %s " FSFMT " bytes\n", files[i].index, files[i].name, size_to_long(files[i].size));
+		}
 	}
 	return 0;
 }
