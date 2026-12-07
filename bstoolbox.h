@@ -4,6 +4,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef OS_SINIXZ
+extern int strcasecmp();	/* in libc, SINIX-Z has no <strings.h> */
+#else
+#include <strings.h>
+#endif
 #include <unistd.h>
 #include <errno.h>
 
