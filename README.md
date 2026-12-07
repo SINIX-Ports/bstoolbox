@@ -16,7 +16,7 @@ else is the upstream code plus the fixes listed at the end.
 | Machine | System | SCSI host adapter | BlueSCSI firmware |
 |---|---|---|---|
 | RM200 (MIPS R4700) | Reliant UNIX-N 5.45 | SYM53C810 onboard, synchronous 10 MB/s | v2024.02.22, v2026.08.17 |
-| PCD-5T (Intel 486) | SINIX-Z 5.42 | Adaptec AHA-1540 | build host, `-a` only (no BlueSCSI) |
+| PCD-5T (Intel Pentium) | SINIX-Z 5.42 | Adaptec AHA-1540 | build host, `-a` only (no BlueSCSI) |
 | WX200 (Intel 486) | SINIX-Z 5.42 | Adaptec AHA-1540, asynchronous | v2026.08.17 |
 | MX300i (Intel 486, Multibus I) | SINIX-L 5.41 | NCR 53C710 on the CPU board, asynchronous | v2026.08.17 |
 
