@@ -34,7 +34,8 @@ layer: `*-N`, `*-P`, `*-Y` (MIPS) use `reliant.c`, `*-L`, `*-M`, `*-Z`
 
 - SINIX-Z: the native SNI cc (SCDE) works. The code avoids `long long` and
   `//` comments for it.
-- Reliant UNIX: gcc (`make CC=gcc`), tested with gcc 3.0.2.
+- Reliant UNIX: the native CDS++ cc (`make CC=/opt/CDS++/bin/cc CFLAGS=-O`,
+  O32) or gcc (`make CC=gcc`, tested with gcc 3.0.2).
 
 ## Devices
 
@@ -56,6 +57,16 @@ example `/dev/ios0/rsdisk000s0`. `bstoolbox -a` lists the devices.
 **Root:** `-a` works as a normal user on Intel. Everything that sends
 commands to the device (`-i`, `-s`, `-g`, `-p`, ...) needs root: on Intel the
 pass through of `sadm` is root only, on Reliant UNIX the device nodes are.
+
+## Binaries
+
+The releases carry ready binaries, all O32 / i386 ELF using the system
+`libc.so.1`:
+
+- `bstoolbox-i386`: SINIX-L, SINIX-M, SINIX-Z (built with the SNI cc on
+  SINIX-Z 5.42)
+- `bstoolbox-mips-cds`: Reliant UNIX / SINIX-N (built with CDS++ cc)
+- `bstoolbox-mips-gcc`: the same, built with gcc 3.0.2
 
 ## Usage
 
